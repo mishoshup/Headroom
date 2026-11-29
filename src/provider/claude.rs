@@ -67,6 +67,7 @@ pub(super) fn parse_statusline(raw: &str) -> Result<Usage, ()> {
         ctx_bp,
         five,
         week,
+        group: None,
     })
 }
 

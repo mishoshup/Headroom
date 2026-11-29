@@ -127,14 +127,19 @@ impl Pace {
 mod tests {
     use super::*;
     use crate::config::{ColorMode, FiveMode};
-    use crate::provider::Provider;
+    use crate::provider::{Provider, QuotaGroup};
     use std::path::PathBuf;
 
     fn cfg(week_days: u32) -> Config {
         Config {
             provider: Provider::Claude,
+            group: QuotaGroup::Gemini,
+            group_override: None,
             state: PathBuf::new(),
             credit: PathBuf::new(),
+            headroom_home: PathBuf::new(),
+            state_explicit: false,
+            credit_explicit: false,
             week_days,
             stale_after: 900,
             five_limit_bp: 9_800,

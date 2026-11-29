@@ -38,6 +38,23 @@ fn write_state_full(
     day_reset: i64,
     week_days: u32,
 ) {
+    write_state_in(
+        home, captured, five, week, day, day_cap_bp, day_reset, week_days,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_state_in(
+    dir: &Path,
+    captured: u64,
+    five: Option<(i64, i64)>,
+    week: Option<(i64, i64)>,
+    day: u32,
+    day_cap_bp: i64,
+    day_reset: i64,
+    week_days: u32,
+) {
+    fs::create_dir_all(dir).unwrap();
     let mut value = json!({
         "captured_at": captured,
         "day": day,
@@ -51,7 +68,7 @@ fn write_state_full(
     if let Some((used, reset)) = week {
         value["seven_day"] = json!({ "used_bp": used, "resets_at": reset });
     }
-    fs::write(home.join("state"), serde_json::to_vec(&value).unwrap()).unwrap();
+    fs::write(dir.join("state"), serde_json::to_vec(&value).unwrap()).unwrap();
 }
 
 fn run(home: &Path, args: &[&str], stdin: Option<&str>, envs: &[(&str, &str)]) -> Output {
@@ -86,6 +103,20 @@ fn statusline_payload(five_reset: i64, week_reset: i64) -> String {
     format!(
         r#"{{"model":{{"display_name":"Sonnet"}},"context_window":{{"used_percentage":42.4}},"rate_limits":{{"five_hour":{{"used_percentage":12,"resets_at":{five_reset}}},"seven_day":{{"used_percentage":45,"resets_at":{week_reset}}}}}}}"#
     )
+}
+
+fn antigravity_payload(model_id: &str, display_name: &str) -> String {
+    json!({
+        "model": { "id": model_id, "display_name": display_name },
+        "context_window": { "used_percentage": 20.0 },
+        "quota": {
+            "gemini-5h": { "remaining_fraction": 0.9, "reset_in_seconds": 3_600 },
+            "gemini-weekly": { "remaining_fraction": 0.1, "reset_in_seconds": 302_400 },
+            "3p-5h": { "remaining_fraction": 0.5, "reset_in_seconds": 1_800 },
+            "3p-weekly": { "remaining_fraction": 0.6, "reset_in_seconds": 302_400 }
+        }
+    })
+    .to_string()
 }
 
 #[test]
@@ -329,6 +360,70 @@ fn self_test_passes() {
     let out = run(&home, &["self-test"], None, &[]);
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("self-test passed"));
+}
+
+#[test]
+fn antigravity_statusline_paces_the_model_pool() {
+    let home = home("antigravity-status");
+    let payload = antigravity_payload("claude-opus-5-5", "Claude Opus 5.5");
+
+    let out = run(
+        &home,
+        &["statusline", "--provider", "antigravity"],
+        Some(&payload),
+        &[],
+    );
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Claude Opus 5.5 (3P)"));
+    assert!(text.contains("weekly"));
+    assert!(text.contains("40%"));
+    assert!(text.contains("5-hour"));
+    assert!(text.contains("50%"));
+
+    let state: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join("3p").join("state")).unwrap()).unwrap();
+    assert_eq!(state["seven_day"]["used_bp"], 4_000);
+    assert_eq!(state["five_hour"]["used_bp"], 5_000);
+    assert!(!home.join("gemini").join("state").exists());
+
+    let out = run(
+        &home,
+        &["borrow", "10", "--provider", "antigravity"],
+        None,
+        &[],
+    );
+    assert!(out.status.success());
+    assert!(home.join("3p").join("credit.json").exists());
+}
+
+#[test]
+fn antigravity_group_override_and_gemini_pool() {
+    let home = home("antigravity-gemini");
+    let payload = antigravity_payload("gemini-4-neon", "Gemini 4 Neon");
+    let out = run(
+        &home,
+        &["statusline", "--provider", "antigravity"],
+        Some(&payload),
+        &[],
+    );
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Gemini 4 Neon (Gemini)"));
+    let state: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join("gemini").join("state")).unwrap()).unwrap();
+    assert_eq!(state["seven_day"]["used_bp"], 9_000);
+
+    let out = run(
+        &home,
+        &["statusline", "--provider", "antigravity"],
+        Some(&payload),
+        &[("HEADROOM_QUOTA_GROUP", "3p")],
+    );
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Gemini 4 Neon (3P)"));
+    let state: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join("3p").join("state")).unwrap()).unwrap();
+    assert_eq!(state["seven_day"]["used_bp"], 4_000);
 }
 
 #[test]

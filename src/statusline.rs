@@ -4,6 +4,7 @@ use std::io::Read;
 use crate::config::Config;
 use crate::credit;
 use crate::pace::{self, Pace};
+use crate::provider::Provider;
 use crate::render::{self, Snapshot, WindowView};
 use crate::state::{State, Window};
 use crate::style::Theme;
@@ -15,15 +16,22 @@ pub fn run(cfg: &Config) -> String {
     if std::io::stdin().read_to_string(&mut raw).is_err() {
         return cfg.provider.default_model().into();
     }
-    let usage = match cfg.provider.parse_statusline(&raw, now) {
+    let usage = match cfg.provider.parse_statusline(&raw, now, cfg.group_override) {
         Ok(usage) => usage,
         Err(()) => return cfg.provider.default_model().into(),
     };
+    let grouped = cfg.with_group(usage.group.unwrap_or(cfg.group));
+    let cfg = &grouped;
 
     let model = usage
         .model
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| cfg.provider.default_model().into());
+    let model = if cfg.provider == Provider::Antigravity {
+        format!("{model} ({})", cfg.group.label())
+    } else {
+        model
+    };
     let ctx_bp = usage.ctx_bp;
     let five = usage.five;
     let week = usage.week;

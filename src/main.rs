@@ -30,7 +30,7 @@ fn main() -> ExitCode {
     let provider = invocation.provider;
 
     match invocation.command.as_str() {
-        "" | "ui" => run_ui(&Config::from_env(provider)),
+        "" | "ui" => run_ui(&Config::from_env(provider).with_active_group()),
         "statusline" => {
             println!("{}", statusline::run(&Config::from_env(provider)));
             ExitCode::SUCCESS
@@ -62,9 +62,12 @@ fn main() -> ExitCode {
         },
         "borrow" | "override" => {
             if invocation.args.is_empty() {
-                return run_ui(&Config::from_env(provider));
+                return run_ui(&Config::from_env(provider).with_active_group());
             }
-            match credit::cli(&Config::for_hooks(provider), &invocation.args) {
+            match credit::cli(
+                &Config::for_hooks(provider).with_active_group(),
+                &invocation.args,
+            ) {
                 Ok(message) => {
                     println!("{message}");
                     ExitCode::SUCCESS
@@ -82,7 +85,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        "doctor" => match doctor::run(&Config::for_hooks(provider)) {
+        "doctor" => match doctor::run(&Config::for_hooks(provider).with_active_group()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("headroom: {message}");
