@@ -56,7 +56,7 @@ fn main() -> ExitCode {
                 }
             }
         }
-        "setup" => match setup::run(&invocation.args) {
+        "setup" => match setup::run(&invocation.args, provider) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("headroom: {message}");
@@ -132,12 +132,7 @@ fn write_prompt(provider: Provider, decision: PromptDecision) -> ExitCode {
         },
         Provider::Antigravity => {
             let out = match decision {
-                PromptDecision::Allow(context) if context.is_empty() => json!({}),
-                PromptDecision::Allow(context) => json!({
-                    "injectSteps": [
-                        { "systemMessage": { "systemMessage": context } }
-                    ]
-                }),
+                PromptDecision::Allow(_) => json!({}),
                 PromptDecision::Block(message) => json!({
                     "injectSteps": [
                         { "errorMessage": { "userMessage": message } }

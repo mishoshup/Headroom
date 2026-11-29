@@ -235,6 +235,12 @@ pub fn prompt(cfg: &Config) -> PromptDecision {
     if parts.is_empty() {
         return PromptDecision::Allow(String::new());
     }
+    // Antigravity runs PreInvocation before every model call. Injecting the
+    // advisory on each call would accumulate in the conversation, so the
+    // status line carries it and the hook only blocks.
+    if cfg.provider == Provider::Antigravity {
+        return PromptDecision::Allow(String::new());
+    }
     PromptDecision::Allow(format!(
         "[headroom] {}. Keep steps small as the ceiling approaches.",
         parts.join("; ")

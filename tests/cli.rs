@@ -521,11 +521,7 @@ fn antigravity_prompt_terminates_and_passes_slash_commands() {
         &[("HEADROOM_BLOCK_PROMPTS", "0")],
     );
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(value.get("terminationBehavior").is_none());
-    assert!(value["injectSteps"][0]["systemMessage"]["systemMessage"]
-        .as_str()
-        .unwrap()
-        .contains("today: 0% left"));
+    assert_eq!(value, json!({}));
 }
 
 #[test]
@@ -599,6 +595,131 @@ fn antigravity_five_hour_ceiling_denies_tools() {
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["decision"], json!("deny"));
     assert!(value["reason"].as_str().unwrap().contains("5-hour"));
+}
+
+#[test]
+fn antigravity_setup_wires_statusline_and_hooks() {
+    let home = home("antigravity-setup");
+    let config = home.join("antigravity");
+    fs::create_dir_all(&config).unwrap();
+    let settings = config.join("settings.json");
+    fs::write(&settings, r#"{"theme":"dark","agentMode":"auto"}"#).unwrap();
+    let hooks = config.join("hooks.json");
+    fs::write(&hooks, r#"{"other":{"PreToolUse":[]}}"#).unwrap();
+
+    let out = run(
+        &home,
+        &["setup", "--provider", "antigravity"],
+        None,
+        &[("HEADROOM_ANTIGRAVITY_CONFIG_DIR", config.to_str().unwrap())],
+    );
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("statusline wired"));
+    assert!(text.contains("hooks wired"));
+
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(value["theme"], json!("dark"));
+    assert_eq!(value["agentMode"], json!("auto"));
+    let command = value["statusLine"]["command"].as_str().unwrap();
+    assert!(command.contains("statusline --provider antigravity"));
+    assert!(value["statusLine"].get("refreshInterval").is_none());
+    assert_eq!(value["statusLine"]["padding"], json!(0));
+    assert_eq!(value["statusLine"]["enabled"], json!(true));
+    assert_eq!(value["statusLine"]["stack_with_default"], json!(false));
+
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&hooks).unwrap()).unwrap();
+    assert!(value.get("other").is_some());
+    let headroom = &value["headroom"];
+    let command = headroom["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(command.contains("pretool --provider antigravity"));
+    assert_eq!(
+        headroom["PreToolUse"][0]["hooks"][0]["timeout"],
+        json!(21_600)
+    );
+    let command = headroom["PreInvocation"][0]["command"].as_str().unwrap();
+    assert!(command.contains("prompt --provider antigravity"));
+    assert!(headroom["PreInvocation"][0].get("hooks").is_none());
+
+    let backups = fs::read_dir(&config)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".bak."))
+        .count();
+    assert!(backups >= 2);
+}
+
+#[test]
+fn antigravity_setup_respects_an_existing_statusline() {
+    let home = home("antigravity-setup-existing");
+    let config = home.join("antigravity");
+    fs::create_dir_all(&config).unwrap();
+    let settings = config.join("settings.json");
+    fs::write(
+        &settings,
+        r#"{"statusLine":{"type":"command","command":"/other/statusline"}}"#,
+    )
+    .unwrap();
+
+    let envs = [("HEADROOM_ANTIGRAVITY_CONFIG_DIR", config.to_str().unwrap())];
+    let out = run(&home, &["setup", "--provider", "antigravity"], None, &envs);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("leaving it alone"));
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(value["statusLine"]["command"], json!("/other/statusline"));
+
+    let out = run(
+        &home,
+        &["setup", "--provider", "antigravity", "--force"],
+        None,
+        &envs,
+    );
+    assert!(out.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    assert!(value["statusLine"]["command"]
+        .as_str()
+        .unwrap()
+        .contains("statusline --provider antigravity"));
+}
+
+#[test]
+fn antigravity_doctor_reports_the_wired_surface() {
+    let home = home("antigravity-doctor");
+    let reset = now() as i64 + 3 * 86_400;
+    write_state_in(
+        &home.join("3p"),
+        now(),
+        None,
+        Some((4_500, reset)),
+        0,
+        0,
+        reset,
+        7,
+    );
+    let config = home.join("antigravity");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("settings.json"),
+        r#"{"statusLine":{"type":"command","command":"headroom statusline --provider antigravity"}}"#,
+    )
+    .unwrap();
+    fs::write(config.join("hooks.json"), r#"{"headroom":{}}"#).unwrap();
+
+    let out = run(
+        &home,
+        &["doctor", "--provider", "antigravity"],
+        None,
+        &[("HEADROOM_ANTIGRAVITY_CONFIG_DIR", config.to_str().unwrap())],
+    );
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("provider: antigravity"));
+    assert!(text.contains("group: 3P (3p)"));
+    assert!(text.contains("seven_day: 45% used"));
+    assert!(text.contains("statusLine: headroom statusline --provider antigravity"));
+    assert!(text.contains("headroom hook: wired"));
 }
 
 #[test]
