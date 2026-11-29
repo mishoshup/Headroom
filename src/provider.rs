@@ -19,6 +19,14 @@ pub enum QuotaGroup {
     ThirdParty,
 }
 
+/// Provider-neutral reading of one hook payload.
+#[derive(Clone, Debug, Default)]
+pub struct HookInput {
+    pub command: Option<String>,
+    pub prompt: Option<String>,
+    pub group: Option<QuotaGroup>,
+}
+
 /// Provider-neutral reading of one status-line payload.
 #[derive(Clone, Debug, Default)]
 pub struct Usage {
@@ -63,6 +71,20 @@ impl Provider {
         match self {
             Self::Claude => claude::parse_statusline(raw),
             Self::Antigravity => antigravity::parse_statusline(raw, now, group),
+        }
+    }
+
+    pub fn parse_pretool(self, raw: &str) -> HookInput {
+        match self {
+            Self::Claude => claude::parse_pretool(raw),
+            Self::Antigravity => antigravity::parse_pretool(raw),
+        }
+    }
+
+    pub fn parse_prompt(self, raw: &str) -> HookInput {
+        match self {
+            Self::Claude => claude::parse_prompt(raw),
+            Self::Antigravity => antigravity::parse_prompt(raw),
         }
     }
 }

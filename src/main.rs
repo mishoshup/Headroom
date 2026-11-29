@@ -18,6 +18,7 @@ use std::process::ExitCode;
 
 use config::Config;
 use hook::{Decision, PromptDecision};
+use provider::Provider;
 
 fn main() -> ExitCode {
     let invocation = match cli::parse(std::env::args().skip(1)) {
@@ -35,31 +36,8 @@ fn main() -> ExitCode {
             println!("{}", statusline::run(&Config::from_env(provider)));
             ExitCode::SUCCESS
         }
-        "pretool" => {
-            if let Decision::Deny(reason) = hook::pretool(&Config::for_hooks(provider)) {
-                let out = json!({
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": reason
-                    }
-                });
-                println!("{out}");
-            }
-            ExitCode::SUCCESS
-        }
-        "prompt" => match hook::prompt(&Config::for_hooks(provider)) {
-            PromptDecision::Allow(context) => {
-                if !context.is_empty() {
-                    println!("{context}");
-                }
-                ExitCode::SUCCESS
-            }
-            PromptDecision::Block(message) => {
-                eprintln!("{message}");
-                ExitCode::from(2)
-            }
-        },
+        "pretool" => write_pretool(provider, hook::pretool(&Config::for_hooks(provider))),
+        "prompt" => write_prompt(provider, hook::prompt(&Config::for_hooks(provider))),
         "borrow" | "override" => {
             if invocation.args.is_empty() {
                 return run_ui(&Config::from_env(provider).with_active_group());
@@ -109,6 +87,66 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("usage: headroom [ui|statusline|borrow|setup|doctor|self-test]");
             ExitCode::from(64)
+        }
+    }
+}
+
+fn write_pretool(provider: Provider, decision: Decision) -> ExitCode {
+    match provider {
+        Provider::Claude => {
+            if let Decision::Deny(reason) = decision {
+                let out = json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason
+                    }
+                });
+                println!("{out}");
+            }
+        }
+        Provider::Antigravity => {
+            let out = match decision {
+                Decision::Allow => json!({ "decision": "allow" }),
+                Decision::Deny(reason) => json!({ "decision": "deny", "reason": reason }),
+            };
+            println!("{out}");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn write_prompt(provider: Provider, decision: PromptDecision) -> ExitCode {
+    match provider {
+        Provider::Claude => match decision {
+            PromptDecision::Allow(context) => {
+                if !context.is_empty() {
+                    println!("{context}");
+                }
+                ExitCode::SUCCESS
+            }
+            PromptDecision::Block(message) => {
+                eprintln!("{message}");
+                ExitCode::from(2)
+            }
+        },
+        Provider::Antigravity => {
+            let out = match decision {
+                PromptDecision::Allow(context) if context.is_empty() => json!({}),
+                PromptDecision::Allow(context) => json!({
+                    "injectSteps": [
+                        { "systemMessage": { "systemMessage": context } }
+                    ]
+                }),
+                PromptDecision::Block(message) => json!({
+                    "injectSteps": [
+                        { "errorMessage": { "userMessage": message } }
+                    ],
+                    "terminationBehavior": "terminate"
+                }),
+            };
+            println!("{out}");
+            ExitCode::SUCCESS
         }
     }
 }

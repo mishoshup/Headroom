@@ -1,8 +1,28 @@
 use serde::Deserialize;
 
-use crate::provider::Usage;
+use crate::provider::{HookInput, Usage};
 use crate::state::Window;
 use crate::util::f64_to_bp;
+
+#[derive(Deserialize)]
+struct ToolEnvelope {
+    #[serde(default)]
+    tool_name: Option<String>,
+    #[serde(default)]
+    tool_input: Option<ToolPayload>,
+}
+
+#[derive(Deserialize)]
+struct ToolPayload {
+    #[serde(default)]
+    command: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PromptInput {
+    #[serde(default)]
+    prompt: Option<String>,
+}
 
 #[derive(Deserialize)]
 struct Input {
@@ -80,6 +100,31 @@ fn to_window(window: &RateWindow) -> Option<Window> {
     Some(Window { used_bp, resets_at })
 }
 
+pub(super) fn parse_pretool(raw: &str) -> HookInput {
+    let Ok(envelope) = serde_json::from_str::<ToolEnvelope>(raw) else {
+        return HookInput::default();
+    };
+    let command = if envelope.tool_name.as_deref() == Some("Bash") {
+        envelope.tool_input.and_then(|payload| payload.command)
+    } else {
+        None
+    };
+    HookInput {
+        command,
+        ..HookInput::default()
+    }
+}
+
+pub(super) fn parse_prompt(raw: &str) -> HookInput {
+    let prompt = serde_json::from_str::<PromptInput>(raw)
+        .ok()
+        .and_then(|input| input.prompt);
+    HookInput {
+        prompt,
+        ..HookInput::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +146,31 @@ mod tests {
         let week = usage.week.unwrap();
         assert_eq!(week.used_bp, 4_550);
         assert_eq!(week.resets_at, Some(1_796_094_000));
+    }
+
+    #[test]
+    fn reads_bash_commands_for_the_borrow_exemption() {
+        let input = parse_pretool(
+            r#"{"tool_name":"Bash","tool_input":{"command":"~/.claude/headroom/headroom borrow 20"}}"#,
+        );
+        assert_eq!(
+            input.command.as_deref(),
+            Some("~/.claude/headroom/headroom borrow 20")
+        );
+        assert!(input.group.is_none());
+    }
+
+    #[test]
+    fn ignores_commands_from_other_tools() {
+        let input = parse_pretool(
+            r#"{"tool_name":"Read","tool_input":{"command":"~/.claude/headroom/headroom borrow 20"}}"#,
+        );
+        assert!(input.command.is_none());
+    }
+
+    #[test]
+    fn reads_prompt_text() {
+        let input = parse_prompt(r#"{"prompt":"/usage"}"#);
+        assert_eq!(input.prompt.as_deref(), Some("/usage"));
     }
 }

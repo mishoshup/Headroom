@@ -427,6 +427,181 @@ fn antigravity_group_override_and_gemini_pool() {
 }
 
 #[test]
+fn antigravity_pretool_denies_tools_and_exempts_borrow() {
+    let home = home("antigravity-pretool");
+    let reset = now() as i64 + 3 * 86_400 + 43_200;
+    write_state_in(
+        &home.join("3p"),
+        now(),
+        None,
+        Some((6_800, reset)),
+        4,
+        6_800,
+        reset,
+        7,
+    );
+
+    let denied = r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}},"modelName":"claude-opus-5-5"}"#;
+    let out = run(
+        &home,
+        &["pretool", "--provider", "antigravity"],
+        Some(denied),
+        &[],
+    );
+    assert!(out.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["decision"], json!("deny"));
+    assert!(value["reason"].as_str().unwrap().contains("allowance"));
+
+    let allowed = r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"~/.gemini/antigravity-cli/headroom/headroom borrow 20 --provider antigravity"}},"modelName":"claude-opus-5-5"}"#;
+    let out = run(
+        &home,
+        &["pretool", "--provider", "antigravity"],
+        Some(allowed),
+        &[],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["decision"], json!("allow"));
+
+    let injected = r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"headroom borrow 20; rm -rf /"}},"modelName":"claude-opus-5-5"}"#;
+    let out = run(
+        &home,
+        &["pretool", "--provider", "antigravity"],
+        Some(injected),
+        &[],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["decision"], json!("deny"));
+}
+
+#[test]
+fn antigravity_prompt_terminates_and_passes_slash_commands() {
+    let home = home("antigravity-prompt");
+    let reset = now() as i64 + 3 * 86_400 + 43_200;
+    write_state_in(
+        &home.join("3p"),
+        now(),
+        None,
+        Some((6_800, reset)),
+        4,
+        6_800,
+        reset,
+        7,
+    );
+
+    let blocked = r#"{"lastUserInput":"do work","modelName":"claude-opus-5-5"}"#;
+    let out = run(
+        &home,
+        &["prompt", "--provider", "antigravity"],
+        Some(blocked),
+        &[],
+    );
+    assert!(out.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["terminationBehavior"], json!("terminate"));
+    assert!(value["injectSteps"][0]["errorMessage"]["userMessage"]
+        .as_str()
+        .unwrap()
+        .contains("allowance"));
+
+    let slash = r#"{"lastUserInput":"/usage","modelName":"claude-opus-5-5"}"#;
+    let out = run(
+        &home,
+        &["prompt", "--provider", "antigravity"],
+        Some(slash),
+        &[],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(value.get("terminationBehavior").is_none());
+
+    let out = run(
+        &home,
+        &["prompt", "--provider", "antigravity"],
+        Some(blocked),
+        &[("HEADROOM_BLOCK_PROMPTS", "0")],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(value.get("terminationBehavior").is_none());
+    assert!(value["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap()
+        .contains("today: 0% left"));
+}
+
+#[test]
+fn antigravity_hooks_read_the_pool_named_by_the_model() {
+    let home = home("antigravity-pools");
+    let reset = now() as i64 + 3 * 86_400 + 43_200;
+    write_state_in(
+        &home.join("3p"),
+        now(),
+        None,
+        Some((6_800, reset)),
+        4,
+        6_800,
+        reset,
+        7,
+    );
+    write_state_in(
+        &home.join("gemini"),
+        now(),
+        None,
+        Some((1_000, reset)),
+        4,
+        1_429,
+        reset,
+        7,
+    );
+
+    let claude = r#"{"toolCall":{"name":"view_file","args":{}},"modelName":"claude-opus-5-5"}"#;
+    let out = run(
+        &home,
+        &["pretool", "--provider", "antigravity"],
+        Some(claude),
+        &[],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["decision"], json!("deny"));
+
+    let gemini = r#"{"toolCall":{"name":"view_file","args":{}},"modelName":"gemini-4-neon"}"#;
+    let out = run(
+        &home,
+        &["pretool", "--provider", "antigravity"],
+        Some(gemini),
+        &[],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["decision"], json!("allow"));
+}
+
+#[test]
+fn antigravity_five_hour_ceiling_denies_tools() {
+    let home = home("antigravity-five");
+    let reset = now() as i64 + 1_800;
+    write_state_in(
+        &home.join("3p"),
+        now(),
+        Some((9_900, reset)),
+        None,
+        0,
+        0,
+        reset,
+        7,
+    );
+
+    let payload = r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}},"modelName":"claude-opus-5-5"}"#;
+    let out = run(
+        &home,
+        &["pretool", "--provider", "antigravity"],
+        Some(payload),
+        &[],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["decision"], json!("deny"));
+    assert!(value["reason"].as_str().unwrap().contains("5-hour"));
+}
+
+#[test]
 fn setup_wires_statusline_and_preserves_settings() {
     let home = home("setup");
     let config = home.join("claude");

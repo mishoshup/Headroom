@@ -2,9 +2,36 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::provider::{QuotaGroup, Usage};
+use crate::provider::{HookInput, QuotaGroup, Usage};
 use crate::state::Window;
 use crate::util::f64_to_bp;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HookPayload {
+    #[serde(default)]
+    tool_call: Option<ToolCall>,
+    #[serde(default)]
+    last_user_input: Option<String>,
+    #[serde(default)]
+    model_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ToolCall {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    args: Option<ToolArgs>,
+}
+
+#[derive(Deserialize)]
+struct ToolArgs {
+    #[serde(default, rename = "CommandLine")]
+    command_line: Option<String>,
+    #[serde(default)]
+    command: Option<String>,
+}
 
 #[derive(Deserialize)]
 struct Input {
@@ -94,6 +121,36 @@ fn read_window(
     Some(Window { used_bp, resets_at })
 }
 
+pub(super) fn parse_pretool(raw: &str) -> HookInput {
+    let Ok(payload) = serde_json::from_str::<HookPayload>(raw) else {
+        return HookInput::default();
+    };
+    let group = payload.model_name.as_deref().map(QuotaGroup::for_model);
+    let command = payload.tool_call.and_then(|call| {
+        if call.name.as_deref() != Some("run_command") {
+            return None;
+        }
+        call.args
+            .and_then(|args| args.command_line.or(args.command))
+    });
+    HookInput {
+        command,
+        prompt: None,
+        group,
+    }
+}
+
+pub(super) fn parse_prompt(raw: &str) -> HookInput {
+    let Ok(payload) = serde_json::from_str::<HookPayload>(raw) else {
+        return HookInput::default();
+    };
+    HookInput {
+        command: None,
+        prompt: payload.last_user_input,
+        group: payload.model_name.as_deref().map(QuotaGroup::for_model),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +210,35 @@ mod tests {
     #[test]
     fn rejects_malformed_json() {
         assert!(parse_statusline("{", NOW, None).is_err());
+    }
+
+    #[test]
+    fn reads_run_commands_and_the_model_pool() {
+        let input = parse_pretool(
+            r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"headroom borrow 20 --provider antigravity"}},"modelName":"claude-opus-5-5"}"#,
+        );
+        assert_eq!(
+            input.command.as_deref(),
+            Some("headroom borrow 20 --provider antigravity")
+        );
+        assert_eq!(input.group, Some(QuotaGroup::ThirdParty));
+    }
+
+    #[test]
+    fn ignores_commands_from_other_tools() {
+        let input = parse_pretool(
+            r#"{"toolCall":{"name":"view_file","args":{"CommandLine":"headroom borrow 20"}},"modelName":"gemini-4-neon"}"#,
+        );
+        assert!(input.command.is_none());
+        assert_eq!(input.group, Some(QuotaGroup::Gemini));
+    }
+
+    #[test]
+    fn reads_the_last_user_input() {
+        let input = parse_prompt(
+            r#"{"lastUserInput":"/usage","modelName":"gemini-4-neon","conversationId":"c"}"#,
+        );
+        assert_eq!(input.prompt.as_deref(), Some("/usage"));
+        assert_eq!(input.group, Some(QuotaGroup::Gemini));
     }
 }

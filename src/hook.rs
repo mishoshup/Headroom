@@ -1,4 +1,3 @@
-use serde::Deserialize;
 use std::fs;
 use std::io::Read;
 use std::time::Duration;
@@ -6,6 +5,7 @@ use std::time::Duration;
 use crate::config::{Config, FiveMode};
 use crate::credit;
 use crate::pace::Pace;
+use crate::provider::{Provider, QuotaGroup};
 use crate::state::{State, Window};
 use crate::util::{duration, format_pct, unix_now};
 
@@ -22,26 +22,6 @@ pub enum Decision {
 pub enum PromptDecision {
     Allow(String),
     Block(String),
-}
-
-#[derive(Deserialize)]
-struct PromptInput {
-    #[serde(default)]
-    prompt: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ToolEnvelope {
-    #[serde(default)]
-    tool_name: Option<String>,
-    #[serde(default)]
-    tool_input: Option<ToolPayload>,
-}
-
-#[derive(Deserialize)]
-struct ToolPayload {
-    #[serde(default)]
-    command: Option<String>,
 }
 
 fn stdin_string() -> String {
@@ -70,9 +50,23 @@ fn is_headroom_command(command: &str) -> bool {
     let Some(exe) = parts.next() else {
         return false;
     };
-    let Some(subcommand) = parts.next() else {
+    let Some(mut subcommand) = parts.next() else {
         return false;
     };
+    if subcommand == "--provider" {
+        if parts.next().is_none() {
+            return false;
+        }
+        let Some(next) = parts.next() else {
+            return false;
+        };
+        subcommand = next;
+    } else if subcommand.starts_with("--provider=") {
+        let Some(next) = parts.next() else {
+            return false;
+        };
+        subcommand = next;
+    }
     let exe = exe.trim_matches(|c| c == '"' || c == '\'');
     let exe = exe.to_ascii_lowercase();
 
@@ -80,29 +74,26 @@ fn is_headroom_command(command: &str) -> bool {
         && matches!(subcommand, "borrow" | "setup" | "doctor")
 }
 
-fn is_exempt_tool_call(raw: &str) -> bool {
-    if !raw.contains("headroom") {
-        return false;
+fn grouped_config(cfg: &Config, group: Option<QuotaGroup>) -> Config {
+    match group {
+        Some(group) => cfg.with_group(group),
+        None => cfg.with_active_group(),
     }
-    let Ok(envelope) = serde_json::from_str::<ToolEnvelope>(raw) else {
-        return false;
-    };
-    if envelope.tool_name.as_deref() != Some("Bash") {
-        return false;
-    }
-    envelope
-        .tool_input
-        .and_then(|payload| payload.command)
-        .as_deref()
-        .map(is_headroom_command)
-        .unwrap_or(false)
 }
 
 pub fn pretool(cfg: &Config) -> Decision {
     let raw = stdin_string();
-    if is_exempt_tool_call(&raw) {
+    let input = cfg.provider.parse_pretool(&raw);
+    if input
+        .command
+        .as_deref()
+        .map(is_headroom_command)
+        .unwrap_or(false)
+    {
         return Decision::Allow;
     }
+    let grouped = grouped_config(cfg, input.group);
+    let cfg = &grouped;
 
     let now = unix_now();
     let Some(state) = State::load(&cfg.state) else {
@@ -154,7 +145,7 @@ pub fn pretool(cfg: &Config) -> Decision {
             let (extra, _) = credit::active_bp(cfg, now, base.window_end, base.day);
             let pace = Pace::compute(cfg, &state, now, extra).unwrap_or(base);
             if pace.exhausted {
-                return Decision::Deny(exhausted_reason(&pace, now));
+                return Decision::Deny(exhausted_reason(cfg, &pace, now));
             }
         }
     }
@@ -164,9 +155,10 @@ pub fn pretool(cfg: &Config) -> Decision {
 
 pub fn prompt(cfg: &Config) -> PromptDecision {
     let raw = stdin_string();
-    let prompt = serde_json::from_str::<PromptInput>(&raw)
-        .ok()
-        .and_then(|p| p.prompt);
+    let input = cfg.provider.parse_prompt(&raw);
+    let prompt = input.prompt;
+    let grouped = grouped_config(cfg, input.group);
+    let cfg = &grouped;
 
     let now = unix_now();
     let Some(state) = State::load(&cfg.state) else {
@@ -217,7 +209,7 @@ pub fn prompt(cfg: &Config) -> PromptDecision {
                         next_event(&pace, now)
                     ));
                     if cfg.block_prompts && is_human(prompt.as_deref()) {
-                        return PromptDecision::Block(block_reason(&pace, now));
+                        return PromptDecision::Block(block_reason(cfg, &pace, now));
                     }
                 } else {
                     let next = if pace.days_after > 0 {
@@ -268,12 +260,13 @@ fn five_reason(cfg: &Config, five: &Window, now: u64) -> String {
     )
 }
 
-fn exhausted_reason(pace: &Pace, now: u64) -> String {
+fn exhausted_reason(cfg: &Config, pace: &Pace, now: u64) -> String {
     let credit_note = if pace.credit_bp > 0 {
         format!(" (+{}% borrowed)", format_pct(pace.credit_bp))
     } else {
         String::new()
     };
+    let borrow = borrow_hint(cfg);
     if pace.used_bp >= crate::pace::BP_MAX {
         format!(
             "headroom: the weekly budget is exhausted at {}%. It resets in {}. Do not retry tools; summarise progress and tell the user when work can resume.",
@@ -282,7 +275,7 @@ fn exhausted_reason(pace: &Pace, now: u64) -> String {
         )
     } else {
         format!(
-            "headroom: today's allowance is used ({}% cap{credit_note}, {}% weekly used). Next allowance unlocks in {}. Do not retry tools; summarise progress and tell the user when work can resume. Borrow with `{BORROW_BIN} borrow <pct>`.",
+            "headroom: today's allowance is used ({}% cap{credit_note}, {}% weekly used). Next allowance unlocks in {}. Do not retry tools; summarise progress and tell the user when work can resume. Borrow with {borrow}.",
             format_pct(pace.ceiling_bp),
             format_pct(pace.used_bp),
             duration(pace.next_epoch - now as i64)
@@ -290,12 +283,13 @@ fn exhausted_reason(pace: &Pace, now: u64) -> String {
     }
 }
 
-fn block_reason(pace: &Pace, now: u64) -> String {
+fn block_reason(cfg: &Config, pace: &Pace, now: u64) -> String {
     let credit_note = if pace.credit_bp > 0 {
         format!(" (+{}% borrowed)", format_pct(pace.credit_bp))
     } else {
         String::new()
     };
+    let borrow = borrow_hint(cfg);
     if pace.used_bp >= crate::pace::BP_MAX {
         format!(
             "headroom: the weekly budget is exhausted at 100%. It resets in {}. Nothing can be borrowed; work resumes after the reset.",
@@ -303,11 +297,18 @@ fn block_reason(pace: &Pace, now: u64) -> String {
         )
     } else {
         format!(
-            "headroom: today's allowance is used ({}% cap{credit_note}, {}% weekly used). Work resumes when {}. To unblock now, run `{BORROW_BIN} borrow <pct>`.",
+            "headroom: today's allowance is used ({}% cap{credit_note}, {}% weekly used). Work resumes when {}. To unblock now, run {borrow}.",
             format_pct(pace.ceiling_bp),
             format_pct(pace.used_bp),
             next_event(pace, now)
         )
+    }
+}
+
+fn borrow_hint(cfg: &Config) -> String {
+    match cfg.provider {
+        Provider::Claude => format!("`{BORROW_BIN} borrow <pct>`"),
+        Provider::Antigravity => "`headroom borrow <pct> --provider antigravity`".into(),
     }
 }
 
@@ -342,6 +343,12 @@ mod tests {
             "/Users/me/.claude/plugins/cache/mishoshup/headroom/1.1.2/bin/headroom setup --force"
         ));
         assert!(is_headroom_command("headroom doctor"));
+        assert!(is_headroom_command(
+            "headroom --provider antigravity borrow 20"
+        ));
+        assert!(is_headroom_command(
+            "headroom --provider=antigravity doctor"
+        ));
     }
 
     #[test]
