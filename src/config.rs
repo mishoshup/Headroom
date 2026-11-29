@@ -1,6 +1,8 @@
 use std::env;
 use std::path::PathBuf;
 
+use crate::provider::Provider;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FiveMode {
     Block,
@@ -17,6 +19,7 @@ pub enum ColorMode {
 
 #[derive(Clone, Debug)]
 pub struct Config {
+    pub provider: Provider,
     pub state: PathBuf,
     pub credit: PathBuf,
     pub week_days: u32,
@@ -33,17 +36,17 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn from_env() -> Self {
-        Self::load(true)
+    pub fn from_env(provider: Provider) -> Self {
+        Self::load(true, provider)
     }
 
     /// Hooks do not render anything, so skip colour/terminal detection and the
     /// bottom-margin environment reads on the per-tool-call path.
-    pub fn for_hooks() -> Self {
-        Self::load(false)
+    pub fn for_hooks(provider: Provider) -> Self {
+        Self::load(false, provider)
     }
 
-    fn load(render: bool) -> Self {
+    fn load(render: bool, provider: Provider) -> Self {
         let home = env::var_os("HOME")
             .or_else(|| env::var_os("USERPROFILE"))
             .map(PathBuf::from)
@@ -83,6 +86,7 @@ impl Config {
         };
 
         Self {
+            provider,
             state,
             credit,
             week_days,

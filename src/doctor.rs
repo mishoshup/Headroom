@@ -12,6 +12,7 @@ pub fn run(cfg: &Config) -> Result<(), String> {
     let now = unix_now();
 
     println!("headroom {}", env!("CARGO_PKG_VERSION"));
+    println!("provider: {}", cfg.provider.name());
     match env::current_exe() {
         Ok(path) => println!("binary: {}", path.display()),
         Err(error) => println!("binary: unavailable ({error})"),

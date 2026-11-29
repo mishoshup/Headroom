@@ -127,10 +127,12 @@ impl Pace {
 mod tests {
     use super::*;
     use crate::config::{ColorMode, FiveMode};
+    use crate::provider::Provider;
     use std::path::PathBuf;
 
     fn cfg(week_days: u32) -> Config {
         Config {
+            provider: Provider::Claude,
             state: PathBuf::new(),
             credit: PathBuf::new(),
             week_days,
