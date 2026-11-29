@@ -2,6 +2,21 @@
 
 ## CHANGELOG
 
+### 2.1.0 — 2026-11-29
+
+- Add Antigravity CLI support. The status line reads `gemini-5h`,
+  `gemini-weekly`, `3p-5h` and `3p-weekly` from the `quota` payload.
+- Pick the Antigravity pool from the active model and keep one snapshot and
+  credit per pool; `HEADROOM_QUOTA_GROUP` overrides the choice.
+- Enforce the same weekly allowance and 5-hour ceiling through Antigravity's
+  `PreToolUse` (`deny`) and `PreInvocation` (`terminate`) hooks.
+- Recognise Antigravity `run_command` calls for the borrow exemption.
+- Add `headroom setup --provider antigravity`, which wires
+  `~/.gemini/antigravity-cli/settings.json` and `hooks.json` with backups.
+- Add `--provider` and `HEADROOM_PROVIDER`; Claude remains the default.
+- `doctor` reports the provider, active pool, settings and hook wiring.
+- Keep the runtime contract and provider adapter decision in docs.
+
 ### 2.0.0 — 2026-11-27
 
 - Pacing now uses `remaining / days_left`, recomputed at each day boundary.

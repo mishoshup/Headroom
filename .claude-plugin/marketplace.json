@@ -10,7 +10,7 @@
     {
       "name": "headroom",
       "displayName": "Headroom",
-      "description": "Weekly daily-pace ceiling, borrow credits and a 5-hour ceiling for Claude Code subscription usage.",
+      "description": "Weekly daily-pace ceiling, borrow credits and a 5-hour ceiling for Claude Code and Antigravity CLI usage.",
       "author": {
         "name": "Mishoshup",
         "url": "https://github.com/mishoshup"
