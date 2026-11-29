@@ -1,14 +1,14 @@
 [package]
 name = "headroom"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 rust-version = "1.74"
-description = "Weekly usage pacing for Claude Code"
+description = "Weekly usage pacing for Claude Code and Antigravity CLI"
 repository = "https://github.com/mishoshup/headroom"
 homepage = "https://github.com/mishoshup/headroom"
 license = "MIT"
 authors = ["Mishoshup"]
-keywords = ["claude-code", "usage", "rate-limit", "statusline", "cli"]
+keywords = ["claude-code", "antigravity", "usage", "rate-limit", "statusline"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]

@@ -2,8 +2,8 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "headroom",
   "displayName": "Headroom",
-  "description": "Paces Claude Code's weekly subscription usage across the window, with temporary borrow credits for heavy days and a separate 5-hour ceiling. Rendered by a fast native binary with truecolor and adaptive bars.",
-  "version": "2.0.0",
+  "description": "Paces Claude Code and Antigravity CLI subscription usage across the window, with temporary borrow credits for heavy days and a separate 5-hour ceiling. Rendered by a fast native binary with truecolor and adaptive bars.",
+  "version": "2.1.0",
   "author": {
     "name": "Mishoshup",
     "url": "https://github.com/mishoshup"
