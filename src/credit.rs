@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::config::{pct_to_bp, Config};
-use crate::pace::{Pace, BP_MAX};
+use crate::pace::{scaled_left_bp, Pace, BP_MAX};
 use crate::state::State;
 use crate::util::{duration, format_pct, unix_now};
 
@@ -75,6 +75,7 @@ pub struct Applied {
     pub total_bp: i64,
     pub ceiling_bp: i64,
     pub left_bp: i64,
+    pub left_pct_bp: i64,
     pub days_after: u32,
     pub future_per_day_bp: i64,
     pub expires_at: i64,
@@ -131,6 +132,11 @@ pub fn apply(
         total_bp,
         ceiling_bp,
         left_bp: (ceiling_bp - base.used_bp).max(0),
+        left_pct_bp: scaled_left_bp(
+            (ceiling_bp - base.used_bp).max(0),
+            ceiling_bp,
+            base.day_start_bp,
+        ),
         days_after: base.days_after,
         future_per_day_bp: base.future_per_day_bp,
         expires_at,
@@ -194,7 +200,7 @@ pub fn cli(cfg: &Config, args: &[String]) -> Result<String, String> {
                 ".\ntoday's allowance: {}% -> {}%.\n{}% left today.\n",
                 format_pct(base.base_cap_bp + existing_bp),
                 format_pct(applied.ceiling_bp),
-                format_pct(applied.left_bp)
+                format_pct(applied.left_pct_bp)
             ));
             if applied.days_after > 0 {
                 out.push_str(&format!(
@@ -241,7 +247,7 @@ pub fn status_text(cfg: &Config) -> Result<String, String> {
     out.push_str(&format!(
         "weekly usage {}%.\ntoday: {}% left.\n",
         format_pct(base.used_bp),
-        format_pct(left)
+        format_pct(scaled_left_bp(left, ceiling, base.day_start_bp))
     ));
     if base.days_after > 0 {
         out.push_str(&format!(

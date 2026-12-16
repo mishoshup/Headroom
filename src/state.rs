@@ -24,6 +24,9 @@ pub struct State {
     pub day_reset: i64,
     #[serde(default)]
     pub week_days: u32,
+    /// Weekly usage (bp) when today's allowance was fixed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_start_bp: Option<i64>,
 }
 
 impl State {

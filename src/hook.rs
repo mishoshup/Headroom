@@ -231,7 +231,7 @@ pub fn prompt(cfg: &Config) -> PromptDecision {
                     };
                     parts.push(format!(
                         "today: {}% left{}; {}",
-                        format_pct(pace.left_bp),
+                        format_pct(pace.left_pct_bp()),
                         credit_note,
                         next
                     ));
