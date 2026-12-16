@@ -1,8 +1,10 @@
+mod cli;
 mod config;
 mod credit;
 mod doctor;
 mod hook;
 mod pace;
+mod provider;
 mod render;
 mod setup;
 mod state;
@@ -16,47 +18,34 @@ use std::process::ExitCode;
 
 use config::Config;
 use hook::{Decision, PromptDecision};
+use provider::Provider;
 
 fn main() -> ExitCode {
-    let command = std::env::args().nth(1).unwrap_or_default();
+    let invocation = match cli::parse(std::env::args().skip(1)) {
+        Ok(invocation) => invocation,
+        Err(message) => {
+            eprintln!("headroom: {message}");
+            return ExitCode::from(64);
+        }
+    };
+    let provider = invocation.provider;
 
-    match command.as_str() {
-        "" | "ui" => run_ui(&Config::from_env()),
+    match invocation.command.as_str() {
+        "" | "ui" => run_ui(&Config::from_env(provider).with_active_group()),
         "statusline" => {
-            println!("{}", statusline::run(&Config::from_env()));
+            println!("{}", statusline::run(&Config::from_env(provider)));
             ExitCode::SUCCESS
         }
-        "pretool" => {
-            if let Decision::Deny(reason) = hook::pretool(&Config::for_hooks()) {
-                let out = json!({
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": reason
-                    }
-                });
-                println!("{out}");
-            }
-            ExitCode::SUCCESS
-        }
-        "prompt" => match hook::prompt(&Config::for_hooks()) {
-            PromptDecision::Allow(context) => {
-                if !context.is_empty() {
-                    println!("{context}");
-                }
-                ExitCode::SUCCESS
-            }
-            PromptDecision::Block(message) => {
-                eprintln!("{message}");
-                ExitCode::from(2)
-            }
-        },
+        "pretool" => write_pretool(provider, hook::pretool(&Config::for_hooks(provider))),
+        "prompt" => write_prompt(provider, hook::prompt(&Config::for_hooks(provider))),
         "borrow" | "override" => {
-            let args: Vec<String> = std::env::args().skip(2).collect();
-            if args.is_empty() {
-                return run_ui(&Config::from_env());
+            if invocation.args.is_empty() {
+                return run_ui(&Config::from_env(provider).with_active_group());
             }
-            match credit::cli(&Config::for_hooks(), &args) {
+            match credit::cli(
+                &Config::for_hooks(provider).with_active_group(),
+                &invocation.args,
+            ) {
                 Ok(message) => {
                     println!("{message}");
                     ExitCode::SUCCESS
@@ -67,17 +56,14 @@ fn main() -> ExitCode {
                 }
             }
         }
-        "setup" => {
-            let args: Vec<String> = std::env::args().skip(2).collect();
-            match setup::run(&args) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(message) => {
-                    eprintln!("headroom: {message}");
-                    ExitCode::FAILURE
-                }
+        "setup" => match setup::run(&invocation.args, provider) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("headroom: {message}");
+                ExitCode::FAILURE
             }
-        }
-        "doctor" => match doctor::run(&Config::for_hooks()) {
+        },
+        "doctor" => match doctor::run(&Config::for_hooks(provider).with_active_group()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("headroom: {message}");
@@ -87,7 +73,7 @@ fn main() -> ExitCode {
         "self-test" => self_test(),
         "help" | "--help" | "-h" => {
             println!(
-                "usage: headroom [ui]              interactive borrow panel\n\
+                "usage: headroom [--provider claude|antigravity] [ui]\n\
                  \x20      headroom statusline       statusline renderer\n\
                  \x20      headroom borrow <pct>     borrow headroom non-interactively\n\
                  \x20      headroom borrow status    show the active credit\n\
@@ -101,6 +87,61 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("usage: headroom [ui|statusline|borrow|setup|doctor|self-test]");
             ExitCode::from(64)
+        }
+    }
+}
+
+fn write_pretool(provider: Provider, decision: Decision) -> ExitCode {
+    match provider {
+        Provider::Claude => {
+            if let Decision::Deny(reason) = decision {
+                let out = json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason
+                    }
+                });
+                println!("{out}");
+            }
+        }
+        Provider::Antigravity => {
+            let out = match decision {
+                Decision::Allow => json!({ "decision": "allow" }),
+                Decision::Deny(reason) => json!({ "decision": "deny", "reason": reason }),
+            };
+            println!("{out}");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn write_prompt(provider: Provider, decision: PromptDecision) -> ExitCode {
+    match provider {
+        Provider::Claude => match decision {
+            PromptDecision::Allow(context) => {
+                if !context.is_empty() {
+                    println!("{context}");
+                }
+                ExitCode::SUCCESS
+            }
+            PromptDecision::Block(message) => {
+                eprintln!("{message}");
+                ExitCode::from(2)
+            }
+        },
+        Provider::Antigravity => {
+            let out = match decision {
+                PromptDecision::Allow(_) => json!({}),
+                PromptDecision::Block(message) => json!({
+                    "injectSteps": [
+                        { "errorMessage": { "userMessage": message } }
+                    ],
+                    "terminationBehavior": "terminate"
+                }),
+            };
+            println!("{out}");
+            ExitCode::SUCCESS
         }
     }
 }

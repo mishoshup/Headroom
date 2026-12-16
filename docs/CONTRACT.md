@@ -10,21 +10,28 @@ matching update here.
 |---|---|---|
 | `headroom` / `headroom ui` | Interactive borrow panel on a TTY; status text otherwise | 0, 1 on failure |
 | `headroom statusline` | Status-line text on stdout | 0 |
-| `headroom pretool` | Nothing, or a PreToolUse deny object on stdout | 0 |
-| `headroom prompt` | Context on stdout, or a block message on stderr | 0, 2 when blocked |
+| `headroom pretool` | Provider hook decision (Claude: deny object only; Antigravity: allow or deny object) | 0 |
+| `headroom prompt` | Provider prompt decision (Claude: context or stderr; Antigravity: JSON on stdout) | 0; Claude exits 2 when blocked |
 | `headroom borrow <pct> [--note text]` | Confirmation text | 0, 1 on failure |
 | `headroom borrow status` | Active credit text | 0, 1 on failure |
 | `headroom borrow clear` | Confirmation text | 0, 1 on failure |
-| `headroom setup [--force]` | Status-line configuration message | 0, 1 on failure |
+| `headroom setup [--force]` | Status-line and hook configuration message | 0, 1 on failure |
 | `headroom doctor` | Paths, snapshot, credit and settings report | 0 |
 | `headroom self-test` | `self-test passed` | 0, 1 on failure |
 | `headroom help` | Usage text | 0 |
+
+Every command accepts `--provider claude|antigravity` (also
+`HEADROOM_PROVIDER`). The default is `claude`. `headroom setup --provider
+antigravity` writes Antigravity's `settings.json` and `hooks.json` instead of
+Claude Code's settings.
 
 `borrow` is additive. The credit raises today's fixed allowance and is capped
 by the amount left for the days after today. It expires at the next allowance
 boundary (or the weekly reset on the last day).
 
 ## 2. Status-line input
+
+### 2.1 Claude Code
 
 Claude Code provides a JSON object on stdin. The following fields are used:
 
@@ -40,7 +47,32 @@ Claude Code provides a JSON object on stdin. The following fields are used:
 Absent windows are valid. An unparseable payload produces the minimal header
 `Claude` and leaves the previous snapshot untouched.
 
+### 2.2 Antigravity CLI
+
+Antigravity provides a JSON object on stdin to `statusLine.command`. The
+following fields are used:
+
+| Field | Type | Use |
+|---|---|---|
+| `model.id`, `model.display_name` | string, nullable | Header label; also selects the quota pool |
+| `context_window.used_percentage` | number, nullable | Context gauge |
+| `quota` | object, optional | Map of bucket IDs to quota status |
+| `quota[<bucket>].remaining_fraction` | number, 0–1 | Used percent is `(1 - remaining_fraction) * 100` |
+| `quota[<bucket>].reset_in_seconds` | number, optional | Epoch reset is `now + reset_in_seconds` |
+| `quota[<bucket>].disabled` | bool, optional | A disabled bucket is treated as absent |
+
+The buckets are `gemini-5h`, `gemini-weekly`, `3p-5h`, and `3p-weekly`.
+Headroom selects the pool from the model name: `claude`, `gpt`, `openai`, or
+`anthropic` selects `3p`; everything else selects `gemini`.
+`HEADROOM_QUOTA_GROUP` overrides the choice. Absent buckets are valid and
+leave the prior snapshot window untouched while it is fresh.
+
+An unparseable payload produces the minimal header `Antigravity` and leaves
+the previous snapshot untouched.
+
 ## 3. Hook output
+
+### 3.1 Claude Code
 
 `pretool` emits nothing when the call is allowed. When denied:
 
@@ -57,9 +89,44 @@ Absent windows are valid. An unparseable payload produces the minimal header
 `prompt` exits `0` with optional context, or exits `2` with a block message on
 stderr. Slash commands and `!` shell commands are never blocked.
 
+### 3.2 Antigravity CLI
+
+`pretool` always exits `0` and prints one object:
+
+```json
+{"decision":"allow"}
+```
+
+or, when denied:
+
+```json
+{"decision":"deny","reason":"headroom: ..."}
+```
+
+The exemption recognises `toolCall.name == "run_command"` and reads
+`toolCall.args.CommandLine` (or `args.command`).
+
+`prompt` always exits `0`. It prints `{}` when the call is allowed, or a block
+that terminates the turn:
+
+```json
+{
+  "injectSteps": [{"errorMessage": {"userMessage": "headroom: ..."}}],
+  "terminationBehavior": "terminate"
+}
+```
+
+`lastUserInput` supplies the prompt text. Slash commands and `!` shell
+commands are never blocked. `modelName` selects the quota pool.
+
 ## 4. Snapshot (`state`)
 
 Atomic JSON, written by `statusline` and read by the hooks.
+
+Claude uses one snapshot at `~/.claude/headroom/state`. Antigravity uses one
+per pool: `~/.gemini/antigravity-cli/headroom/gemini/state` and
+`.../3p/state`. `HEADROOM_STATE` replaces the path exactly and disables the
+per-pool split.
 
 ```json
 {
@@ -82,6 +149,11 @@ Atomic JSON, written by `statusline` and read by the hooks.
 - A snapshot older than `HEADROOM_STALE_AFTER` is ignored, which fails open.
 
 ## 5. Borrow credit (`credit.json`)
+
+Claude uses `~/.claude/headroom/credit.json`. Antigravity keeps a separate
+credit file per pool:
+`~/.gemini/antigravity-cli/headroom/{gemini,3p}/credit.json`. `HEADROOM_CREDIT`
+replaces the path exactly.
 
 ```json
 {
@@ -133,16 +205,20 @@ the remaining days.
 | Missing, stale, or malformed snapshot | Hooks allow work (fail open) |
 | Status-line not configured | No snapshot; hooks allow |
 | Status-line payload unparseable | Minimal header; previous snapshot retained |
+| Antigravity bucket missing or disabled | That window is absent; the other window still applies |
+| Antigravity `reset_in_seconds` missing | The window has no reset; weekly pacing is unavailable until the next payload |
 | Snapshot write failure | Status line still renders; next tick retries |
 | Credit write failure | CLI/panel reports the error and exits non-zero |
 | Wait mode reset longer than `HEADROOM_MAX_SLEEP` | Tool call denied; no partial sleep |
 
-The guard is local to the machine and the Claude Code process. It is not a
-billing system: `claude --bare`, environment overrides, another machine, and
-API use outside Claude Code are outside its authority.
+The guard is local to the machine and the agent process. It is not a billing
+system: `claude --bare`, Antigravity usage outside the CLI or API, environment
+overrides, another machine, and API use are outside its authority.
 
 ## 8. Versioning
 
 The snapshot and credit files are unversioned. New fields must be optional and
 serde-defaulted; existing fields must not change meaning. Commands may gain
-flags, but existing flags keep their behaviour.
+flags, but existing flags keep their behaviour. Provider input shapes follow
+each vendor's status-line and hook contract; a vendor change is a contract
+change for that adapter.

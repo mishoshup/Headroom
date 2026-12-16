@@ -1,5 +1,8 @@
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::provider::{Provider, QuotaGroup};
+use crate::state::State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FiveMode {
@@ -17,8 +20,14 @@ pub enum ColorMode {
 
 #[derive(Clone, Debug)]
 pub struct Config {
+    pub provider: Provider,
+    pub group: QuotaGroup,
+    pub group_override: Option<QuotaGroup>,
     pub state: PathBuf,
     pub credit: PathBuf,
+    pub(crate) headroom_home: PathBuf,
+    pub(crate) state_explicit: bool,
+    pub(crate) credit_explicit: bool,
     pub week_days: u32,
     pub stale_after: u64,
     pub five_limit_bp: i64,
@@ -33,30 +42,36 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn from_env() -> Self {
-        Self::load(true)
+    pub fn from_env(provider: Provider) -> Self {
+        Self::load(true, provider)
     }
 
     /// Hooks do not render anything, so skip colour/terminal detection and the
     /// bottom-margin environment reads on the per-tool-call path.
-    pub fn for_hooks() -> Self {
-        Self::load(false)
+    pub fn for_hooks(provider: Provider) -> Self {
+        Self::load(false, provider)
     }
 
-    fn load(render: bool) -> Self {
+    fn load(render: bool, provider: Provider) -> Self {
         let home = env::var_os("HOME")
             .or_else(|| env::var_os("USERPROFILE"))
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
         let headroom_home = env::var_os("HEADROOM_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".claude").join("headroom"));
+            .unwrap_or_else(|| default_home(&home, provider));
+        let group_override = env::var("HEADROOM_QUOTA_GROUP")
+            .ok()
+            .and_then(|value| QuotaGroup::parse(&value));
+        let group = group_override.unwrap_or_default();
+        let state_explicit = env::var_os("HEADROOM_STATE").is_some();
+        let credit_explicit = env::var_os("HEADROOM_CREDIT").is_some();
         let state = env::var_os("HEADROOM_STATE")
             .map(PathBuf::from)
-            .unwrap_or_else(|| headroom_home.join("state"));
+            .unwrap_or_else(|| grouped_path(&headroom_home, provider, group, "state"));
         let credit = env::var_os("HEADROOM_CREDIT")
             .map(PathBuf::from)
-            .unwrap_or_else(|| headroom_home.join("credit.json"));
+            .unwrap_or_else(|| grouped_path(&headroom_home, provider, group, "credit.json"));
 
         let week_days = env_u64("HEADROOM_WEEK_DAYS", 7).clamp(1, 31) as u32;
         let stale_after = env_u64("HEADROOM_STALE_AFTER", 900);
@@ -83,8 +98,14 @@ impl Config {
         };
 
         Self {
+            provider,
+            group,
+            group_override,
             state,
             credit,
+            headroom_home,
+            state_explicit,
+            credit_explicit,
             week_days,
             stale_after,
             five_limit_bp,
@@ -97,6 +118,63 @@ impl Config {
             ascii,
             bottom_margin,
         }
+    }
+
+    /// Re-point an Antigravity config at one quota pool. Claude has a single
+    /// pool, so its paths do not change.
+    #[must_use]
+    pub fn with_group(&self, group: QuotaGroup) -> Self {
+        let mut config = self.clone();
+        config.group = group;
+        if !config.state_explicit {
+            config.state = grouped_path(&config.headroom_home, config.provider, group, "state");
+        }
+        if !config.credit_explicit {
+            config.credit =
+                grouped_path(&config.headroom_home, config.provider, group, "credit.json");
+        }
+        config
+    }
+
+    /// Pick the Antigravity pool with the freshest snapshot. Commands without a
+    /// model in their input (borrow, doctor, the panel) use this.
+    #[must_use]
+    pub fn with_active_group(&self) -> Self {
+        if self.provider != Provider::Antigravity || self.state_explicit {
+            return self.clone();
+        }
+        if let Some(group) = self.group_override {
+            return self.with_group(group);
+        }
+
+        let mut best = self.group;
+        let mut best_captured = 0;
+        for group in [QuotaGroup::Gemini, QuotaGroup::ThirdParty] {
+            let path = grouped_path(&self.headroom_home, self.provider, group, "state");
+            let captured = State::load(&path).map_or(0, |state| state.captured_at);
+            if captured > best_captured {
+                best = group;
+                best_captured = captured;
+            }
+        }
+        self.with_group(best)
+    }
+}
+
+fn default_home(home: &Path, provider: Provider) -> PathBuf {
+    match provider {
+        Provider::Claude => home.join(".claude").join("headroom"),
+        Provider::Antigravity => home
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("headroom"),
+    }
+}
+
+fn grouped_path(base: &Path, provider: Provider, group: QuotaGroup, name: &str) -> PathBuf {
+    match provider {
+        Provider::Claude => base.join(name),
+        Provider::Antigravity => base.join(group.dir()).join(name),
     }
 }
 
