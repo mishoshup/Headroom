@@ -74,7 +74,6 @@ pub struct Applied {
     pub added_bp: i64,
     pub total_bp: i64,
     pub ceiling_bp: i64,
-    pub left_bp: i64,
     pub left_pct_bp: i64,
     pub days_after: u32,
     pub future_per_day_bp: i64,
@@ -131,7 +130,6 @@ pub fn apply(
         added_bp: add_bp,
         total_bp,
         ceiling_bp,
-        left_bp: (ceiling_bp - base.used_bp).max(0),
         left_pct_bp: scaled_left_bp(
             (ceiling_bp - base.used_bp).max(0),
             ceiling_bp,
