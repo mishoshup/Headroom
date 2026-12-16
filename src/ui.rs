@@ -8,7 +8,7 @@ use std::io::{self, IsTerminal, Write};
 
 use crate::config::{pct_to_bp, Config};
 use crate::credit::{self, Applied};
-use crate::pace::{Pace, BP_MAX};
+use crate::pace::{scaled_left_bp, Pace, BP_MAX};
 use crate::state::State;
 use crate::style::{Accent, Theme};
 use crate::util::{duration, format_pct, unix_now};
@@ -200,7 +200,15 @@ impl Panel<'_> {
 
     fn outcome(&self, add_bp: i64) -> (i64, i64) {
         let ceiling = (self.ceiling_bp() + add_bp).clamp(0, BP_MAX);
-        (ceiling, (ceiling - self.base.used_bp).max(0))
+        let left = (ceiling - self.base.used_bp).max(0);
+        (
+            ceiling,
+            scaled_left_bp(left, ceiling, self.base.day_start_bp),
+        )
+    }
+
+    fn left_pct_bp(&self) -> i64 {
+        scaled_left_bp(self.left_bp(), self.ceiling_bp(), self.base.day_start_bp)
     }
 
     fn borrow(&mut self, add_bp: i64) -> Result<Option<String>, String> {
@@ -234,7 +242,7 @@ impl Panel<'_> {
         }
         out.push_str(&format!(
             ".\n{}% left today.\n",
-            format_pct(applied.left_bp)
+            format_pct(applied.left_pct_bp)
         ));
         if applied.days_after > 0 {
             out.push_str(&format!(
@@ -283,7 +291,7 @@ impl Panel<'_> {
         let verdict = if left > 0 {
             self.theme.color(
                 Accent::Green,
-                &format!("You have {}% left today.", format_pct(left)),
+                &format!("You have {}% left today.", format_pct(self.left_pct_bp())),
             )
         } else {
             self.theme.color(Accent::Red, "Today's allowance is used.")
@@ -312,15 +320,11 @@ impl Panel<'_> {
             None,
             cells,
         ));
-        let ratio = if self.ceiling_bp() > 0 {
-            used.saturating_mul(10_000) / self.ceiling_bp()
-        } else {
-            0
-        };
+        let ratio = 10_000 - self.left_pct_bp();
         lines.push(self.metric_row(
             "today",
             ratio,
-            format!("{}%", format_pct(left)),
+            format!("{}%", format_pct(self.left_pct_bp())),
             Some("left".into()),
             Some(if left == 0 {
                 Accent::Red

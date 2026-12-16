@@ -16,6 +16,8 @@ pub struct Pace {
     pub ceiling_bp: i64,
     /// ceiling - used, never below zero.
     pub left_bp: i64,
+    /// Weekly usage (bp) at the start of today.
+    pub day_start_bp: i64,
     /// Days after today.
     pub days_after: u32,
     /// Remaining weekly budget divided over the days after today.
@@ -65,6 +67,7 @@ pub fn refresh_state(state: &mut State, week_days: u32, now: u64) {
     state.day_reset = reset;
     state.week_days = week_days;
     state.day_cap_bp = (week.used_bp + remaining / days_left as i64).clamp(0, BP_MAX);
+    state.day_start_bp = Some(week.used_bp.clamp(0, BP_MAX));
 }
 
 fn clear_day(state: &mut State) {
@@ -72,9 +75,24 @@ fn clear_day(state: &mut State) {
     state.day_cap_bp = 0;
     state.day_reset = 0;
     state.week_days = 0;
+    state.day_start_bp = None;
+}
+
+/// Share of today's allowance still left, 0..=10000 (0-100%).
+pub fn scaled_left_bp(left_bp: i64, ceiling_bp: i64, day_start_bp: i64) -> i64 {
+    let allowance = ceiling_bp - day_start_bp;
+    if allowance <= 0 {
+        return 0;
+    }
+    (left_bp.max(0).saturating_mul(BP_MAX) / allowance).clamp(0, BP_MAX)
 }
 
 impl Pace {
+    /// Today's remaining allowance on a 0-100% scale.
+    pub fn left_pct_bp(&self) -> i64 {
+        scaled_left_bp(self.left_bp, self.ceiling_bp, self.day_start_bp)
+    }
+
     pub fn compute(cfg: &Config, state: &State, now: u64, credit_bp: i64) -> Option<Pace> {
         let week: Window = state.seven_day?;
         let reset = week.resets_at?;
@@ -92,6 +110,15 @@ impl Pace {
         } else {
             let remaining = (BP_MAX - used_bp).clamp(0, BP_MAX);
             (used_bp + remaining / days_left as i64).clamp(0, BP_MAX)
+        };
+
+        let day_start_bp = match state.day_start_bp {
+            Some(v) if stored => v.clamp(0, base_cap_bp),
+            _ if days_left > 1 => {
+                let d = days_left as i64;
+                ((d * base_cap_bp - BP_MAX) / (d - 1)).clamp(0, base_cap_bp)
+            }
+            _ => used_bp.min(base_cap_bp),
         };
 
         let credit_bp = credit_bp.clamp(0, BP_MAX);
@@ -114,6 +141,7 @@ impl Pace {
             credit_bp: ceiling_bp.saturating_sub(base_cap_bp),
             ceiling_bp,
             left_bp,
+            day_start_bp,
             days_after,
             future_per_day_bp,
             exhausted: left_bp == 0 || used_bp >= BP_MAX,

@@ -103,6 +103,13 @@ pub fn run(cfg: &Config) -> String {
         seven_day: week,
         ..State::default()
     };
+    if let Some(prev) = previous.as_ref() {
+        state.day = prev.day;
+        state.day_cap_bp = prev.day_cap_bp;
+        state.day_reset = prev.day_reset;
+        state.week_days = prev.week_days;
+        state.day_start_bp = prev.day_start_bp;
+    }
     pace::refresh_state(&mut state, cfg.week_days, now);
     let _ = state.save(&cfg.state);
 

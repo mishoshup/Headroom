@@ -104,14 +104,11 @@ fn write_window_row(
 }
 
 fn write_today_row(out: &mut String, pace: &Pace, cells: usize, theme: &Theme) {
-    let ratio = if pace.ceiling_bp > 0 {
-        pace.used_bp.saturating_mul(10_000) / pace.ceiling_bp
-    } else {
-        0
-    };
+    let left_pct = pace.left_pct_bp();
+    let ratio = 10_000 - left_pct;
     let accent = if pace.left_bp == 0 {
         Accent::Red
-    } else if pace.left_bp <= 500 {
+    } else if left_pct <= 1_000 {
         Accent::Yellow
     } else {
         Accent::Green
@@ -121,7 +118,7 @@ fn write_today_row(out: &mut String, pace: &Pace, cells: usize, theme: &Theme) {
     write_bar(out, ratio, cells, theme, accent);
     out.push_str("  ");
     theme.start_color(out, accent);
-    let _ = write!(out, "{:>6}% left", Pct(pace.left_bp));
+    let _ = write!(out, "{:>6}% left", Pct(left_pct));
     theme.reset(out);
 }
 
@@ -210,6 +207,7 @@ mod tests {
             credit_bp: 2_000,
             ceiling_bp: 8_800,
             left_bp: 2_800,
+            day_start_bp: 5_000,
             days_after: 4,
             future_per_day_bp: 1_000,
             exhausted: false,
@@ -239,7 +237,7 @@ mod tests {
         assert!(out.contains("5-hour"));
         assert!(out.contains("weekly"));
         assert!(out.contains("today"));
-        assert!(out.contains("28% left"));
+        assert!(out.contains("73.68% left"));
         assert!(out.contains("next 4 days 10%/day"));
         assert!(out.contains("+20% borrowed"));
         assert!(!out.contains("extra of weekly"));

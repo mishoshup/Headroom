@@ -127,7 +127,7 @@ fn additive_borrow_raises_todays_allowance() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("added +20%"));
     assert!(text.contains("today's allowance: 68% -> 88%"));
-    assert!(text.contains("28% left today"));
+    assert!(text.contains("100% left today"));
 
     let out = run(&home, &["borrow", "33"], None, &[]);
     assert!(!out.status.success());
@@ -217,7 +217,7 @@ fn statusline_writes_state_and_borrow_lifts_the_ceiling() {
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("total +25%"));
-    assert!(text.contains("38.75% left"));
+    assert!(text.contains("100% left"));
 
     let payload = statusline_payload(five_reset, week_reset);
     let out = run(&home, &["statusline"], Some(&payload), &[]);
@@ -225,7 +225,7 @@ fn statusline_writes_state_and_borrow_lifts_the_ceiling() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Sonnet"));
     assert!(text.contains("today"));
-    assert!(text.contains("38.75% left"));
+    assert!(text.contains("100% left"));
     assert!(text.contains("next 3 days"));
     assert!(text.contains("+25% borrowed"));
 
